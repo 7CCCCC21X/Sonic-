@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Sonic 空投批量查询</title>
+<style>
+:root{
+  --bg:#f9fafb;--card:#fff;--text:#1f2937;--sub:#6b7280;
+  --primary:#2563eb;--ok:#16a34a;--err:#dc2626;--border:#e5e7eb;
+}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#1e293b;--card:#334155;--text:#f3f4f6;--sub:#9ca3af;--border:#475569}
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Segoe UI","PingFang SC",sans-serif;background:var(--bg);color:var(--text);line-height:1.5;padding:24px}
+h1{text-align:center;margin-bottom:8px;font-size:1.6rem;color:var(--primary)}
+.author, .claim{text-align:center;margin-bottom:16px;font-size:0.95rem;color:var(--sub)}
+a{color:var(--primary);text-decoration:none}
+a:hover{text-decoration:underline}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:16px;max-width:900px;margin:0 auto 24px;box-shadow:0 2px 4px rgba(0,0,0,.05)}
+textarea{width:100%;height:160px;padding:8px;border:1px solid var(--border);border-radius:6px;resize:vertical;background:var(--bg);color:var(--text)}
+label{display:block;margin-bottom:4px;font-weight:500}
+button{display:inline-block;padding:10px 18px;background:var(--primary);color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:1rem;transition:background .2s}
+button:disabled{background:var(--border);cursor:not-allowed}
+button:hover:not(:disabled){background:#1d4ed8}
+table{width:100%;border-collapse:collapse;margin-top:12px}
+th,td{border:1px solid var(--border);padding:6px 8px;text-align:left}
+th{background:var(--bg)}
+.ok{color:var(--ok)} .err{color:var(--err)}
+.stats{margin-top:12px;font-size:.95rem;color:var(--sub)}
+</style>
+</head>
+<body>
+<h1>Sonic 空投批量查询</h1>
+<p class="author">作者推特：<a href="https://x.com/0xXIAOc" target="_blank">@0xXIAOc</a></p>
+<p class="claim"><a href="https://airdrop.paintswap.io/my-fnfts" target="_blank">领取空投传送门</a></p>
+
+<div class="panel">
+  <label for="addrs">钱包地址（每行一个）</label>
+  <textarea id="addrs" placeholder=""></textarea>
+  <button id="run" style="margin-top:12px;">开始查询</button>
+  <div id="stats" class="stats"></div>
+</div>
+
+<div class="panel" id="result" style="display:none">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>地址</th><th>空投数量</th><th>状态</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<script>
+const API   = 'https://api-airdrop.paintswap.finance/merkle';
+const $ta    = document.getElementById('addrs');
+const $btn   = document.getElementById('run');
+const $stats = document.getElementById('stats');
+const $panel = document.getElementById('result');
+const $tbody = document.getElementById('tbody');
+
+// wei → 字符串
+const fmt = s => {
+  try {
+    const n = BigInt(s), d = 18n;
+    const w = n / 10n ** d;
+    const f = (n % 10n ** d).toString().padStart(Number(d), '0').replace(/0+$/, '');
+    return f ? `${w}.${f}` : w.toString();
+  } catch { return '0'; }
+};
+
+const update = (total, ok, sum) => {
+  $stats.textContent = `输入地址数量 ${total} 个  符合资格 ${ok} 个  总空投代币 ${sum} S`;
+};
+
+$btn.addEventListener('click', async () => {
+  const list = $ta.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  if (!list.length) return alert('请输入至少一个地址');
+
+  $btn.disabled = true;
+  $tbody.innerHTML = '';
+  $panel.style.display = 'block';
+
+  let okCnt = 0, totalSum = 0n;
+  update(list.length, 0, '0');
+
+  // 分批并发，每批最多 10 个
+  for (let start = 0; start < list.length; start += 10) {
+    const batch = list.slice(start, start + 10);
+    await Promise.all(batch.map(async (addr, i) => {
+      const idx = start + i;
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${idx + 1}</td><td>${addr}</td><td colspan="2">查询中...</td>`;
+      $tbody.appendChild(tr);
+      try {
+        const res = await fetch(`${API}/${addr}/1`);
+        if (!res.ok) throw new Error(res.status);
+        const d = await res.json();
+        const ta = fmt(d.totalAmount || '0');
+        const eligible = d.totalAmount && d.totalAmount !== '0';
+        if (eligible) {
+          okCnt++;
+          totalSum += BigInt(d.totalAmount);
+        }
+        tr.innerHTML = `<td>${idx + 1}</td><td>${addr}</td><td>${ta}</td><td class="${eligible ? 'ok' : 'err'}">${eligible ? '✅' : '❌'}</td>`;
+      } catch (e) {
+        const msg = e.message === '404' ? '无资格' : `失败 (${e.message})`;
+        tr.innerHTML = `<td>${idx + 1}</td><td>${addr}</td><td colspan="2" class="err">${msg}</td>`;
+      }
+      update(list.length, okCnt, fmt(totalSum.toString()));
+    }));
+  }
+
+  $btn.disabled = false;
+});
+</script>
+</body>
+</html>
